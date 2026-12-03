@@ -323,6 +323,8 @@ def check_proxy(server, port, secret_str):
             "Server response digest does not match expected HMAC — "
             "proxy did NOT recognize the secret (routed to domain fronting fallback)"
         )
+    except OSError as e:
+        return False, f"Connection error with {server}:{port}: {e}"
     finally:
         try:
             sock.close()
