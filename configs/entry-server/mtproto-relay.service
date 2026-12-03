@@ -1,0 +1,22 @@
+[Unit]
+Description=MTProto relay :443 -> SSH tunnel on 127.0.0.1:3443
+# ssh -L закрывает канал только после EOF с обеих сторон, поэтому клиенты,
+# которые не закрывают своё соединение, навсегда держат fd в ssh.
+# socat закрывает оба конца через 10 с после EOF с любой стороны (-t 10)
+# и отключает клиентов, переставших отвечать на TCP keepalive (~2 мин).
+After=network-online.target ssh-tunnel-mtproto.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Замените user1 на вашего пользователя
+User=user1
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+ExecStart=/usr/bin/socat -t 10 \
+    TCP-LISTEN:443,fork,reuseaddr,backlog=512,keepalive,keepidle=60,keepintvl=10,keepcnt=6 \
+    TCP:127.0.0.1:3443
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

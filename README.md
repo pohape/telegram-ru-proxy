@@ -17,7 +17,7 @@ MTProto Proxy с режимом fake TLS дополнительно маскир
 │ Telegram │ ──────────────> │ Entry-сервер │ ═══════════════> │    Exit-сервер     │ ───────> │ Telegram │
 │  клиент  │   :443          │   (Россия)   │  зашифрованный   │      mtg :3443     │          │ серверы  │
 └──────────┘                 │              │     канал        │         │          │          └──────────┘
-                             │  autossh     │                  │         \/         │
+                             │ socat+autossh│                  │         \/         │
 ┌──────────┐    HTTPS        │              │                  │    nginx :8080     │
 │ Браузер  │ ──────────────> │              │ ═══════════════> │   сайт-заглушка    │
 │   РКН    │   :443          │              │                  │                    │
@@ -70,7 +70,7 @@ MTProto Proxy с режимом fake TLS дополнительно маскир
 **На entry-сервере:**
 ```bash
 apt-get update
-apt-get install -y git certbot autossh dnsutils
+apt-get install -y git certbot autossh socat dnsutils
 ```
 
 **На exit-сервере:**
@@ -207,11 +207,22 @@ cp /opt/telegram-ru-proxy/configs/entry-server/ssh-tunnel-mtproto.service \
 - Если вы работаете под root и больше никого нет — замените на `User=root` (или просто удалите эту строку — systemd по умолчанию запустит от root).
 - Замените `exit-server` на имя хоста из SSH-конфига, если вы его называли иначе.
 
+Туннель слушает только `127.0.0.1:3443`. Порт 443 снаружи принимает `socat` и пересылает соединения в туннель:
+
+```bash
+cp /opt/telegram-ru-proxy/configs/entry-server/mtproto-relay.service \
+    /etc/systemd/system/mtproto-relay.service
+```
+
+В `/etc/systemd/system/mtproto-relay.service` так же замените `User=user1`.
+
+> **Зачем socat перед SSH.** SSH закрывает проброшенное через `-L` соединение только после того, как EOF пришёл с обеих сторон. Клиенты (или промежуточные узлы), которые так и не закрывают свою сторону, навсегда оставляют открытый дескриптор в процессе ssh — за несколько недель набирается лимит в 1024, и прокси перестаёт принимать новых клиентов (`accept: Too many open files`). `socat -t 10` закрывает оба конца через 10 секунд после EOF с любой стороны, а TCP keepalive отключает клиентов, которые пропали молча.
+
 Запустите и включите автозагрузку:
 ```bash
 systemctl daemon-reload
-systemctl enable --now ssh-tunnel-mtproto
-systemctl status ssh-tunnel-mtproto
+systemctl enable --now ssh-tunnel-mtproto mtproto-relay
+systemctl status ssh-tunnel-mtproto mtproto-relay
 ```
 
 Проверьте что порт 443 слушает:
@@ -356,13 +367,13 @@ tg://proxy?server=<ДОМЕН_ENTRY_СЕРВЕРА>&port=443&secret=<СЕКРЕ�
 
 ```bash
 # Статус (entry-сервер)
-systemctl status ssh-tunnel-mtproto
+systemctl status ssh-tunnel-mtproto mtproto-relay
 
 # Статус (exit-сервер)
 systemctl status mtg
 
 # Логи
-journalctl -u ssh-tunnel-mtproto -f    # entry
+journalctl -u ssh-tunnel-mtproto -u mtproto-relay -f    # entry
 journalctl -u mtg -f                    # exit
 
 # Перезапуск
@@ -402,7 +413,7 @@ systemctl restart mtg
 
 | Сценарий | Поведение |
 |----------|-----------|
-| Перезагрузка entry-сервера | autossh стартует автоматически, поднимает туннель |
+| Перезагрузка entry-сервера | autossh и socat стартуют автоматически, поднимают туннель |
 | Перезагрузка exit-сервера | mtg и nginx стартуют автоматически. autossh на entry переподключится в течение 30 сек |
 | Оба сервера одновременно | Каждый поднимет свои сервисы. autossh будет пытаться подключиться пока exit-сервер не станет доступен |
 
@@ -484,6 +495,7 @@ telegram-ru-proxy/
 └── configs/
     ├── entry-server/
     │   ├── ssh-tunnel-mtproto.service   # systemd-юнит SSH-туннеля
+    │   ├── mtproto-relay.service        # systemd-юнит socat :443 → туннель
     │   └── renew-cert.sh                # скрипт продления сертификата
     └── exit-server/
         ├── mtg.toml                     # конфиг mtg
